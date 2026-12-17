@@ -1,0 +1,51 @@
+[Unit]
+Description=Service de santé metrics-collector (HTTP :8080/health)
+Documentation=file:///opt/metrics-collector/metrics_collector.py
+Wants=network-online.target
+After=network-online.target
+# Garde-fou contre les boucles de crash : abandon après 10 démarrages ratés
+# en 5 minutes (visible comme « start-limit-hit » dans systemctl status / journalctl).
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=metrics-collector
+Group=metrics-collector
+WorkingDirectory=/opt/metrics-collector
+# -u + PYTHONUNBUFFERED : les lignes de log arrivent immédiatement dans le journal.
+Environment=PYTHONUNBUFFERED=1
+# Logs en français (accents) : forcer l'UTF-8 même si le service n'a pas de locale.
+Environment=PYTHONUTF8=1
+Environment=METRICS_COLLECTOR_PORT=8080
+ExecStart=/usr/bin/python3 -u /opt/metrics-collector/metrics_collector.py
+
+# Redémarrage systématique, quelle que soit la cause de l'arrêt (crash, kill, sortie normale).
+Restart=always
+RestartSec=2s
+TimeoutStopSec=10s
+
+# Journalisation : stdout/stderr -> journald, avec l'identifiant utilisé par
+# `journalctl -u metrics-collector` et `journalctl -t metrics-collector`.
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=metrics-collector
+
+# Durcissement (le port 8080 n'est pas privilégié : aucune capability nécessaire).
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+MemoryMax=128M
+
+[Install]
+# Démarrage au boot.
+WantedBy=multi-user.target

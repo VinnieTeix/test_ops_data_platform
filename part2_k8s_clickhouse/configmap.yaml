@@ -1,0 +1,57 @@
+# Configuration ClickHouse, sortie de l'image pour pouvoir la modifier sans reconstruire.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: clickhouse-config
+  namespace: data-platform
+  labels:
+    app.kubernetes.io/name: clickhouse
+data:
+  # Monté en /etc/clickhouse-server/config.d/zz-custom.xml (fusionné avec la config par défaut).
+  zz-custom.xml: |
+    <clickhouse>
+      <logger>
+        <level>information</level>
+        <!-- Logs aussi sur stdout pour que `kubectl logs` affiche les logs du serveur. -->
+        <console>1</console>
+      </logger>
+      <listen_host>0.0.0.0</listen_host>
+      <!-- Rester nettement sous la limite mémoire du conteneur pour éviter les OOM kills. -->
+      <max_server_memory_usage_to_ram_ratio>0.8</max_server_memory_usage_to_ram_ratio>
+    </clickhouse>
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: clickhouse-initdb
+  namespace: data-platform
+  labels:
+    app.kubernetes.io/name: clickhouse
+data:
+  # Exécuté par l'entrypoint de l'image au premier démarrage (volume de données vide uniquement).
+  # DDL du sujet (base « default »), avec IF NOT EXISTS pour pouvoir le relancer sans risque.
+  01-job_metrics.sql: |
+    CREATE TABLE IF NOT EXISTS job_metrics
+    (
+        job_id       String,
+        timestamp    DateTime,
+        duration_sec UInt32,
+        success      Bool
+    )
+    ENGINE = MergeTree
+    ORDER BY (job_id, timestamp);
+---
+# Identifiants de test local uniquement. Dans un vrai cluster, ils viennent d'un
+# gestionnaire de secrets (External Secrets, Sealed Secrets, Vault...), jamais de git.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: clickhouse-credentials
+  namespace: data-platform
+  labels:
+    app.kubernetes.io/name: clickhouse
+type: Opaque
+stringData:
+  username: ingest
+  password: ingest-local-only

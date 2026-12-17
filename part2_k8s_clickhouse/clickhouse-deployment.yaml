@@ -1,0 +1,96 @@
+# ClickHouse en instance unique.
+# Un StatefulSet (plutôt qu'un Deployment) car ClickHouse porte un état : il obtient
+# une identité stable (clickhouse-0) et son propre PersistentVolumeClaim, conservé
+# quand le pod est replanifié ou que le StatefulSet est supprimé.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: data-platform
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: clickhouse
+  namespace: data-platform
+  labels:
+    app.kubernetes.io/name: clickhouse
+    app.kubernetes.io/component: database
+spec:
+  replicas: 1
+  serviceName: clickhouse-headless
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: clickhouse
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: clickhouse
+        app.kubernetes.io/component: database
+    spec:
+      securityContext:
+        # L'image exécute ClickHouse en uid/gid 101 : rendre le volume accessible en écriture.
+        fsGroup: 101
+      terminationGracePeriodSeconds: 60   # laisser les merges/flushs se terminer à l'arrêt
+      containers:
+        - name: clickhouse
+          # Version LTS figée : jamais de :latest pour une base de données.
+          image: clickhouse/clickhouse-server:24.8
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8123
+            - name: native
+              containerPort: 9000
+          env:
+            # L'entrypoint crée cet utilisateur au premier démarrage.
+            - name: CLICKHOUSE_USER
+              valueFrom:
+                secretKeyRef: {name: clickhouse-credentials, key: username}
+            - name: CLICKHOUSE_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: clickhouse-credentials, key: password}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/clickhouse
+            - name: config
+              mountPath: /etc/clickhouse-server/config.d/zz-custom.xml
+              subPath: zz-custom.xml
+            - name: initdb
+              mountPath: /docker-entrypoint-initdb.d
+          # /ping répond « Ok. » dès que le serveur accepte des requêtes.
+          startupProbe:
+            httpGet: {path: /ping, port: http}
+            periodSeconds: 5
+            failureThreshold: 30          # jusqu'à 150 s pour le premier démarrage / une reprise
+          readinessProbe:
+            httpGet: {path: /ping, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: {path: /ping, port: http}
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 250m
+              memory: 1Gi
+            limits:
+              memory: 2Gi
+      volumes:
+        - name: config
+          configMap:
+            name: clickhouse-config
+        - name: initdb
+          configMap:
+            name: clickhouse-initdb
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        # Pas de storageClassName : utilise la classe par défaut du cluster (minikube/k3d/Docker Desktop).
+        resources:
+          requests:
+            storage: 5Gi
